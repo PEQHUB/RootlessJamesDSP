@@ -8,6 +8,10 @@ on:
 permissions:
   contents: write
 
+env:
+  PACKAGE: me.timschneeberger.rootlessjamesdsp.lowlatency
+  LABEL: JamesDSP Low-latency
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -24,18 +28,56 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
-      - name: Build
-        run: ./gradlew assembleRootlessFullPreview
+      # Own package name and label, so it installs next to the official app
+      - name: Rename app
+        run: |
+          sed -i 's|manifestPlaceholders\["label"\] = "RootlessJamesDSP"|manifestPlaceholders["label"] = "'"$LABEL"'"|' app/build.gradle.kts
+          sed -i 's|applicationId = "me.timschneeberger.rootlessjamesdsp"|applicationId = "'"$PACKAGE"'"|' app/build.gradle.kts
+          grep -n "$PACKAGE" app/build.gradle.kts
+          for f in app/google-services.json app/src/preview/google-services.json; do
+            python3 - "$f" <<'EOF'
+          import copy, json, os, sys
+          path = sys.argv[1]
+          data = json.load(open(path))
+          base = next(c for c in data["client"]
+                      if c["client_info"]["android_client_info"]["package_name"] == "me.timschneeberger.rootlessjamesdsp")
+          client = copy.deepcopy(base)
+          client["client_info"]["android_client_info"]["package_name"] = os.environ["PACKAGE"]
+          data["client"].append(client)
+          json.dump(data, open(path, "w"), indent=2)
+          EOF
+          done
 
-      - name: Collect APKs
+      # F-Droid flavor: no crash reports to the upstream Firebase project
+      - name: Build
+        run: ./gradlew assembleRootlessFdroidPreview
+
+      - name: Sign APKs
+        env:
+          KEYSTORE_B64: ${{ secrets.FORK_KEYSTORE_B64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.FORK_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.FORK_KEY_ALIAS }}
         run: |
           mkdir out
-          cp app/build/outputs/apk/rootlessFull/preview/*arm64-v8a*.apk out/RootlessJamesDSP-low-latency-arm64-v8a.apk
-          cp app/build/outputs/apk/rootlessFull/preview/*universal*.apk out/RootlessJamesDSP-low-latency-universal.apk
+          src=app/build/outputs/apk/rootlessFdroid/preview
+          cp $src/*arm64-v8a*.apk out/JamesDSP-low-latency-arm64-v8a.apk
+          cp $src/*universal*.apk out/JamesDSP-low-latency-universal.apk
+          if [ -z "$KEYSTORE_B64" ]; then
+            echo "::warning::FORK_KEYSTORE_B64 is not set; APKs keep the build machine's debug signature"
+            exit 0
+          fi
+          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
+          apksigner=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner
+          for apk in out/*.apk; do
+            "$apksigner" sign --ks "$RUNNER_TEMP/release.jks" --ks-key-alias "$KEY_ALIAS" \
+              --ks-pass env:KEYSTORE_PASSWORD --key-pass env:KEYSTORE_PASSWORD "$apk"
+            "$apksigner" verify --print-certs "$apk" | head -3
+          done
+          rm -f out/*.idsig "$RUNNER_TEMP/release.jks"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: RootlessJamesDSP-low-latency
+          name: JamesDSP-low-latency
           path: out/*.apk
 
       - name: Publish pre-release
@@ -44,5 +86,5 @@ jobs:
         run: |
           tag="low-latency-${GITHUB_RUN_NUMBER}"
           gh release create "$tag" out/*.apk --target "$GITHUB_SHA" --prerelease \
-            --title "Low-latency mode + Android EQ test build ${GITHUB_RUN_NUMBER}" \
-            --notes "Test build. Settings > Audio processing: Low-latency mode (on by default) and Android EQ (off by default; keeps video in sync, EQ only)."
+            --title "JamesDSP Low-latency test build ${GITHUB_RUN_NUMBER}" \
+            --notes "Installs next to the official RootlessJamesDSP as \"JamesDSP Low-latency\" ($PACKAGE). Settings > Audio processing: Low-latency mode (on by default) and Android EQ (off by default; keeps video in sync, EQ only)."
