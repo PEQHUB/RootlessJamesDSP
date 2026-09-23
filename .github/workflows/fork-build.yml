@@ -44,5 +44,5 @@ jobs:
         run: |
           tag="low-latency-${GITHUB_RUN_NUMBER}"
           gh release create "$tag" out/*.apk --target "$GITHUB_SHA" --prerelease \
-            --title "Low-latency mode test build ${GITHUB_RUN_NUMBER}" \
-            --notes "Test build of the low-latency mode branch. Settings > Audio processing > Low-latency mode."
+            --title "Low-latency mode + Android EQ test build ${GITHUB_RUN_NUMBER}" \
+            --notes "Test build. Settings > Audio processing: Low-latency mode (on by default) and Android EQ (off by default; keeps video in sync, EQ only)."
